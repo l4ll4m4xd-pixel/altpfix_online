@@ -1382,15 +1382,32 @@
           .trim();
       }
 
-      const privateOrdersVault = {
+      const privateOrdersVault = window.privateOrdersVault || {
         "#AP-2026-089": {
           allowedKeys: ["70000000", "JOAQUIN@ALTPFIXONLINE.COM", "DEMO"],
           client: "Joaquín Gómez (Orden #AP-2026-089)",
           device: "Modelo: Samsung Galaxy S23 Ultra · Tipo de reparación: Cambio de pantalla y batería · Técnico asignado: Eduardo M.",
-          cost: "Costo del servicio: S/ 150.00 · Compleción estimada a 40 minutos",
+          cost: "Precio del servicio (c/IGV): S/ 260.00 · Compleción estimada a 40 minutos",
           step: 3
         }
       };
+      window.privateOrdersVault = privateOrdersVault;
+
+      function estimateServicePrice(serviceText, brandText) {
+        const s = (String(serviceText || "") + " " + String(brandText || "")).toLowerCase();
+        if (s.includes("pantalla") || s.includes("display") || s.includes("oled") || s.includes("lcd") || s.includes("vidrio")) {
+          if (s.includes("iphone") || s.includes("apple")) return 320;
+          if (s.includes("xiaomi") || s.includes("redmi") || s.includes("poco")) return 210;
+          return 260;
+        }
+        if (s.includes("bater")) return 115;
+        if (s.includes("carga") || s.includes("puerto") || s.includes("pin")) return 85;
+        if (s.includes("camar") || s.includes("cámar")) return 130;
+        if (s.includes("placa") || s.includes("micro") || s.includes("mojado") || s.includes("liquido") || s.includes("líquido")) return 160;
+        if (s.includes("diagnost") || s.includes("diagnóst")) return 35;
+        if (s.includes("flex") || s.includes("boton") || s.includes("botón") || s.includes("huella")) return 85;
+        return 150;
+      }
 
       const stateDescriptions = [
         { title: "ESTADO 1: RECIBIDO", desc: "Recepción del equipo con Orden de Servicio firmada, evidencia fotográfica sin metadatos EXIF y aislamiento de archivos en Modo Mantenimiento." },
@@ -1436,31 +1453,33 @@
         });
       });
 
-      function unlockOrderSession(orderCode, verifierValue) {
+      function unlockOrderSession(orderCode, verifierValue, isRetry) {
         if (document.getElementById("trackerHoneypot").value) return;
 
-        const now = Date.now();
-        queryTimestamps = queryTimestamps.filter(function(t) { return now - t < 60000; });
-        if (queryTimestamps.length >= 5) {
-          rateLimitBadge.style.color = "var(--danger-red)";
-          rateLimitBadge.textContent = "⛔ Rate Limiting: Máx. 5 intentos por minuto alcanzado.";
-          trackerAuthAlert.style.display = "block";
-          trackerAuthAlert.style.background = "rgba(239,68,68,0.12)";
-          trackerAuthAlert.style.color = "#B91C1C";
-          trackerAuthAlert.textContent = "⛔ Demasiadas peticiones por minuto. El sistema bloqueó temporalmente las consultas por seguridad.";
-          return;
+        if (!isRetry) {
+          const now = Date.now();
+          queryTimestamps = queryTimestamps.filter(function(t) { return now - t < 60000; });
+          if (queryTimestamps.length >= 5) {
+            rateLimitBadge.style.color = "var(--danger-red)";
+            rateLimitBadge.textContent = "⛔ Rate Limiting: Máx. 5 intentos por minuto alcanzado.";
+            trackerAuthAlert.style.display = "block";
+            trackerAuthAlert.style.background = "rgba(239,68,68,0.12)";
+            trackerAuthAlert.style.color = "#B91C1C";
+            trackerAuthAlert.textContent = "⛔ Demasiadas peticiones por minuto. El sistema bloqueó temporalmente las consultas por seguridad.";
+            return;
+          }
+          queryTimestamps.push(now);
+          rateLimitBadge.style.color = "var(--accent-mint)";
+          rateLimitBadge.textContent = "🛡️ Límite de Peticiones Activo: " + queryTimestamps.length + "/5 por min";
         }
 
-        queryTimestamps.push(now);
-        rateLimitBadge.style.color = "var(--accent-mint)";
-        rateLimitBadge.textContent = "🛡️ Límite de Peticiones Activo: " + queryTimestamps.length + "/5 por min";
-
-        let cleanCode = sanitizeInput(orderCode).toUpperCase();
+        let cleanCode = sanitizeInput(orderCode).replace(/\s+/g, "").toUpperCase();
         if (cleanCode && !cleanCode.startsWith("#")) cleanCode = "#" + cleanCode;
-        const cleanVerifier = sanitizeInput(verifierValue).toUpperCase();
+        const cleanVerifier = sanitizeInput(verifierValue).trim().toUpperCase();
 
-        const record = privateOrdersVault[cleanCode];
-        if (record && record.allowedKeys.includes(cleanVerifier)) {
+        const vault = window.privateOrdersVault || privateOrdersVault;
+        const record = vault[cleanCode];
+        if (record && Array.isArray(record.allowedKeys) && record.allowedKeys.includes(cleanVerifier)) {
           activeOrderCode = cleanCode;
           trackerAuthAlert.style.display = "none";
           lockedTrackerPlaceholder.style.display = "none";
@@ -1481,13 +1500,15 @@
             }
           }
           renderStep(record.step, cleanCode);
-        } else if (window.AltpFixStaff && window.AltpFixStaff.refreshFromCloud && !unlockOrderSession._retried) {
-          unlockOrderSession._retried = true;
+        } else if (window.AltpFixStaff && window.AltpFixStaff.refreshFromCloud && !isRetry) {
+          trackerAuthAlert.style.display = "block";
+          trackerAuthAlert.style.background = "rgba(14,165,233,0.12)";
+          trackerAuthAlert.style.color = "#0369A1";
+          trackerAuthAlert.textContent = "🔄 Sincronizando con la base de datos en vivo de AltpFix...";
           window.AltpFixStaff.refreshFromCloud().then(function() {
-            unlockOrderSession(orderCode, verifierValue);
-            unlockOrderSession._retried = false;
+            unlockOrderSession(orderCode, verifierValue, true);
           }).catch(function() {
-            unlockOrderSession._retried = false;
+            unlockOrderSession(orderCode, verifierValue, true);
           });
           return;
         } else {
@@ -1499,6 +1520,7 @@
           trackerAuthAlert.textContent = "🔒 Acceso denegado: El código de orden o el DNI/correo del titular no coinciden. Por privacidad (Ley N° 29733), ningún tercero puede visualizar órdenes de otros clientes.";
         }
       }
+      window.unlockOrderSession = unlockOrderSession;
 
       document.getElementById("privateTrackerForm").addEventListener("submit", function(e) {
         e.preventDefault();
@@ -1593,11 +1615,12 @@
           ? window.AltpFixStaff.nextCode()
           : ("ALTP-2026-" + String(Math.floor(1 + Math.random() * 999)).padStart(4, "0"));
 
+        const estPrice = estimateServicePrice(details, brand);
         privateOrdersVault["#" + newOrder.replace(/^#/, "")] = {
-          allowedKeys: [dni.toUpperCase(), email.toUpperCase()],
+          allowedKeys: [dni.trim().toUpperCase(), email.trim().toUpperCase()],
           client: name + " (Orden " + newOrder + ")",
           device: "Equipo: " + brand + " (" + imei + ") · Falla: " + details,
-          cost: "Cotización preliminar registrada (Ticket promedio S/ 150.00)",
+          cost: "Precio preliminar (c/IGV): S/ " + estPrice.toFixed(2) + " · Sujeto a diagnóstico final",
           step: 0
         };
 
@@ -1605,16 +1628,16 @@
           window.AltpFixStaff.addFromWebForm({
             code: newOrder,
             client: name,
-            dni: dni,
-            phone: phone,
-            email: email,
+            dni: dni.trim(),
+            phone: phone.trim(),
+            email: email.trim(),
             device: brand,
             imei: imei,
             address: address,
             service: details,
             tech: "Tecnico 1",
             step: 0,
-            cost: 150
+            cost: estPrice
           });
         }
 
@@ -1640,7 +1663,7 @@
           "IMEI: " + imei,
           "Servicio: " + details,
           "Falla: " + details + " (Fecha pref.: " + prefDate + ")",
-          "Cotizacion: 150"
+          "Cotizacion: " + estPrice
         ].join("\n");
 
         window.open("https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(msg), "_blank", "noopener,noreferrer");
@@ -1836,7 +1859,7 @@
   // Ejemplo: "https://altpfix-puno-default-rtdb.firebaseio.com"
   // (Sin barra "/" al final). Mientras este vacio, usa localStorage local.
   // =========================================================================
-  const CLOUD_DB_URL = "https://altpfix-default-rtdb.firebaseio.com/";
+  const CLOUD_DB_URL = "https://altpfix-default-rtdb.firebaseio.com";
 
   const STAGE_LABELS = [
     "1. Recibido",
@@ -1904,24 +1927,26 @@
   }
 
   function syncOrdersToPublicVault() {
-    if (typeof privateOrdersVault === "undefined") return;
-    staffOrders.forEach(function(o) {
-      const keyHash = normalizeCode(o.code);
-      const keys = ["DEMO"];
-      if (o.dni) keys.push(String(o.dni).trim().toUpperCase());
-      if (o.email) keys.push(String(o.email).trim().toUpperCase());
-      privateOrdersVault[keyHash] = {
-        allowedKeys: keys,
-        client: o.client + " (Orden " + o.code + ")",
-        device: "Modelo: " + o.device + " · Servicio: " + (o.service || "Reparación técnica") + " · Técnico: " + (o.tech || "Tecnico 1"),
-        cost: o.rejected
-          ? "Caso rechazado / No viable (" + (o.rejectReason || "Evaluación técnica") + ")"
-          : ("Costo del servicio: S/ " + Number(o.cost || 0).toFixed(2) + " · Estado actualizado por taller"),
-        step: Math.max(0, Math.min(6, Number(o.step || 0))),
-        techNote: o.techNote || "",
-        updatedAt: o.updatedAt || ""
-      };
-    });
+    const vault = window.privateOrdersVault;
+    if (vault && typeof vault === "object") {
+      staffOrders.forEach(function(o) {
+        const keyHash = normalizeCode(o.code);
+        const keys = ["DEMO"];
+        if (o.dni) keys.push(String(o.dni).trim().toUpperCase());
+        if (o.email) keys.push(String(o.email).trim().toUpperCase());
+        vault[keyHash] = {
+          allowedKeys: keys,
+          client: o.client + " (Orden " + o.code + ")",
+          device: "Modelo: " + o.device + " · Servicio: " + (o.service || "Reparación técnica") + " · Técnico: " + (o.tech || "Tecnico 1"),
+          cost: o.rejected
+            ? "Caso rechazado / No viable (" + (o.rejectReason || "Evaluación técnica") + ")"
+            : ("Precio del servicio (c/IGV): S/ " + Number(o.cost || 0).toFixed(2) + " · Estado actualizado por taller"),
+          step: Math.max(0, Math.min(6, Number(o.step || 0))),
+          techNote: o.techNote || "",
+          updatedAt: o.updatedAt || ""
+        };
+      });
+    }
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(staffOrders)); } catch (e) {}
   }
 
@@ -2390,16 +2415,16 @@
       const cost = params.get("cost") || "0.00";
       const note = params.get("note") || "";
       const keyHash = normalizeCode(code);
-      if (typeof privateOrdersVault !== "undefined") {
-        privateOrdersVault[keyHash] = {
+      if (window.privateOrdersVault && typeof window.privateOrdersVault === "object") {
+        window.privateOrdersVault[keyHash] = {
           allowedKeys: ["LIVE"],
           client: cli + " (Orden " + code + ")",
           device: "Equipo: " + dev + " · Seguimiento directo en tiempo real",
-          cost: "Costo del servicio: S/ " + cost,
+          cost: "Precio del servicio (c/IGV): S/ " + cost,
           step: step,
           techNote: note
         };
-        if (typeof unlockOrderSession === "function") unlockOrderSession(code, "LIVE");
+        if (typeof window.unlockOrderSession === "function") window.unlockOrderSession(code, "LIVE", true);
       }
     }
   } catch (e) {}
